@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#050912" />
+    <meta
+      name="description"
+      content="Map your LLM workloads, compare right-sized models across providers, and uncover deterministic cost savings before changing a thing."
+    />
+    <title>Tokenwise — LLM Cost Optimizer</title>
+    <script>
+      try {
+        var t = localStorage.getItem("tokenwise-theme");
+        var resolved = t === "light" || t === "dark" ? t : "dark";
+        document.documentElement.setAttribute("data-theme", resolved);
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

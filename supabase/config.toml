@@ -1,0 +1,16 @@
+# Supabase Edge Function deployment configuration.
+# Note: project_id is intentionally omitted; run `supabase link --project-ref YOUR_REF`.
+
+[functions.save-report]
+verify_jwt = true
+
+[functions.public-report]
+verify_jwt = true
+
+# Public share redirect and OG preview image are fetched directly by browsers
+# and social crawlers without an Authorization header.
+[functions.share]
+verify_jwt = false
+
+[functions.og-image]
+verify_jwt = false
