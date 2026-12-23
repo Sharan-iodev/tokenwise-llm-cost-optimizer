@@ -413,13 +413,9 @@ function App() {
           text: `Report saved and sent to ${trimmedEmail}${dupNote}. Contact details and custom labels stay private.`,
         });
       } else {
-        const reason =
-          typeof data?.emailError === "string"
-            ? ` ${data.emailError}`
-            : " Email delivery could not be confirmed.";
         setSaveMessage({
           kind: "warn",
-          text: `Report saved to Supabase, but no email was sent.${reason} Copy your shareable link below.`,
+          text: "Your report has been saved successfully. Email delivery is not available yet, but you can share your report using the generated link.",
         });
       }
     } catch (error) {
@@ -787,7 +783,7 @@ function App() {
                 ? "Save this estimate to share with your team and evaluate committed capacity options before switching production traffic."
                 : report.monthlySavings < 50
                   ? "We never invent savings. Save a baseline snapshot and revisit when model prices or traffic shift."
-                  : "Generate a privacy-safe shareable link and optionally send the full breakdown to your inbox."}
+                  : "Generate a privacy-safe shareable link for your team. Email delivery is not yet available (coming soon)."}
             </p>
             <div className="cta-points">
               <span>
@@ -802,6 +798,9 @@ function App() {
               <span>
                 <CheckCircle2 size={14} /> Shareable preview link
               </span>
+              <span className="tag amber" style={{ justifySelf: "start" }}>
+                Email delivery not yet available
+              </span>
             </div>
           </div>
 
@@ -809,8 +808,8 @@ function App() {
             <input
               type="email"
               className="span-full"
-              aria-label="Work email"
-              placeholder="you@company.com"
+              aria-label="Work email (saved privately; email delivery not yet available)"
+              placeholder="you@company.com (saved privately)"
               maxLength={254}
               required
               value={email}
@@ -859,6 +858,12 @@ function App() {
                 </>
               )}
             </button>
+            <small
+              className="span-full"
+              style={{ fontSize: 11, color: "var(--text-muted)", textAlign: "center" }}
+            >
+              Email delivery coming soon — reports are saved with a shareable link only.
+            </small>
 
             {saveMessage && (
               <small

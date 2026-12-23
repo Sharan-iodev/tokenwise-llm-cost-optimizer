@@ -93,8 +93,8 @@ export function FeatureShowcase() {
             <div className="feature-item">
               <CheckCircle2 size={16} />
               <span>
-                Every email delivery attempt reports its true status — never pretending a
-                message was sent if configuration is missing.
+                Email delivery is not yet available (coming soon) — Tokenwise never
+                pretends an email was sent when only a shareable link was generated.
               </span>
             </div>
           </div>

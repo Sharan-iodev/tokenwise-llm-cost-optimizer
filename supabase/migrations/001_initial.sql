@@ -1,7 +1,7 @@
 create extension if not exists pgcrypto;
 create table if not exists public.reports (
  id uuid primary key default gen_random_uuid(),
- public_id text unique not null default encode(gen_random_bytes(9),'hex'),
+ public_id text unique not null default encode(extensions.gen_random_bytes(9),'hex'),
  payload jsonb not null,
  monthly_savings numeric not null default 0,
  created_at timestamptz not null default now(),
