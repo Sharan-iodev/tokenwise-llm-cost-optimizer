@@ -10,7 +10,11 @@ Tokenwise is a free workload-cost estimator for engineers and founders who want 
 
 ## Quick start (local calculator)
 1. Install Node.js 20+.
-2. Run `cd meterline-llm-cost-optimizer`.
+2. Clone the repository and enter the project folder:
+   ```bash
+   git clone https://github.com/Sharan-iodev/tokenwise-llm-cost-optimizer.git
+   cd tokenwise-llm-cost-optimizer
+   ```
 3. Run `npm install`.
 4. *(Optional)* Copy `.env.example` to `.env.local` and fill in `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` only after creating a Supabase project. The manual calculator works without any backend configured.
 5. Run `npm run dev`.
@@ -65,8 +69,8 @@ Install the Supabase CLI, log in, link your project, and push both SQL migration
 # Install Supabase CLI (run once; or use `npx supabase ...` instead of global install)
 npm install -g supabase
 
-# Make sure you are inside the app folder
-cd meterline-llm-cost-optimizer
+# Make sure you are inside the repository root
+cd tokenwise-llm-cost-optimizer
 
 # Log in to Supabase (opens your browser)
 supabase login
@@ -114,26 +118,21 @@ supabase secrets set RESEND_API_KEY=YOUR_RESEND_API_KEY EMAIL_FROM="Tokenwise <r
 
 *(If you don't know your Vercel URL yet, set a temporary value now and update `APP_URL` and `ALLOWED_ORIGIN` right after Step 9.)*
 
-### Step 6: Create a GitHub repository
-1. Create a new empty repository on https://github.com (private or public — make sure `.env` is ignored).
-2. In your project folder, initialize Git (if not already initialized), verify `.env` is **not** staged, and push:
+### Step 6: GitHub repository (already created & pushed)
+The GitHub repository already exists and has been pushed:
+- **Repository:** https://github.com/Sharan-iodev/tokenwise-llm-cost-optimizer
+
+Do not create another repository or re-initialize Git. Before pushing any future changes, check `git status` to confirm `.env` and `.env.local` are **not** staged:
 
 ```bash
-cd meterline-llm-cost-optimizer
-git init
 git status        # Confirm .env and .env.local do NOT appear
-git add .
-git commit -m "Prepare Tokenwise for cloud deployment"
-git branch -M main
-git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPO.git
-git push -u origin main
 ```
 
 ### Step 7: Import the project into Vercel
 1. Sign in at https://vercel.com and click **Add New → Project**.
-2. Import your GitHub repository.
+2. Import **Sharan-iodev/tokenwise-llm-cost-optimizer**.
 3. Verify the build settings (Vercel reads `vercel.json` automatically):
-   - **Root Directory:** `.` if `meterline-llm-cost-optimizer` is the repo root, OR `meterline-llm-cost-optimizer` if the parent folder is the repo root.
+   - **Root Directory:** `.` (the application is at the repository root)
    - **Framework Preset:** `Vite`
    - **Build Command:** `npm run build`
    - **Output Directory:** `dist`
@@ -183,10 +182,10 @@ Open your deployed Vercel URL and verify each flow:
 4. **No runtime LLM calls:** all calculations, recommendations, and validations are deterministic and explainable.
 5. **Sequential savings waterfall:** each lever applies only to remaining spend to avoid double-counting.
 
-## Screenshots and demo
-Add at least three genuine screenshots after testing the live app:
-- `docs/screenshots/01-workload.png`
-- `docs/screenshots/02-results.png`
-- `docs/screenshots/03-mobile.png`
+## Screenshots and demo *(pending)*
+*(Not yet added — capture and commit at least three genuine screenshots after testing the live app:)*
+- `docs/screenshots/01-workload.png` *(pending)*
+- `docs/screenshots/02-results.png` *(pending)*
+- `docs/screenshots/03-mobile.png` *(pending)*
 
-Demo video: add your recorded walkthrough URL after recording it.
+Demo video: *(pending — add your recorded walkthrough URL after recording it.)*
