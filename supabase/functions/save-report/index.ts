@@ -99,135 +99,171 @@ Deno.serve(async (req) => {
   const ipHash = await sha256Hex(`${salt}:${ip}`);
   const db = createClient(supabaseUrl, serviceKey);
 
-  // Per-IP daily report-save rate limit.
-  const { data: limitResult, error: limitError } = await db.rpc("reserve_report_save", {
-    p_ip_hash: ipHash,
-    p_daily_limit: 15,
-  });
-  if (limitError || !limitResult?.allowed) {
-    return reply({ error: "Daily report save limit reached. Please try again tomorrow." }, 429);
-  }
-
-  const payloadHash = await sha256Hex(JSON.stringify(safeLines));
-
-  // Deduplicate repeated submissions for the same (email, workload set).
-  const { data: existingLead } = await db
-    .from("leads")
-    .select("id, report_id, submission_count, reports(public_id)")
-    .eq("email", email)
-    .eq("payload_hash", payloadHash)
-    .maybeSingle();
-
-  let reportId: string;
-  let publicId: string;
-  let duplicate = false;
-
-  const existingReportRel = existingLead?.reports as { public_id?: string } | { public_id?: string }[] | null | undefined;
-  const existingPublicId = Array.isArray(existingReportRel)
-    ? existingReportRel[0]?.public_id
-    : existingReportRel?.public_id;
-
-  if (existingLead?.report_id && existingPublicId) {
-    duplicate = true;
-    reportId = existingLead.report_id;
-    publicId = existingPublicId;
-    await db
-      .from("leads")
-      .update({
-        company: company ?? undefined,
-        role: role ?? undefined,
-        spend_band: spendBand ?? undefined,
-        updated_at: new Date().toISOString(),
-        submission_count: Number(existingLead.submission_count ?? 1) + 1,
-      })
-      .eq("id", existingLead.id);
-  } else {
-    const { data: report, error: reportError } = await db
-      .from("reports")
-      .insert({
-        payload: {
-          lines: safeLines,
-          monthlySavings: computed.monthlySavings,
-          totalCurrent: computed.totalCurrent,
-          totalOptimized: computed.totalOptimized,
-          catalogueVersion: computed.catalogueVersion,
-          deepSeekWindow,
-        },
-        monthly_savings: computed.monthlySavings,
-        payload_hash: payloadHash,
-      })
-      .select("id,public_id")
-      .single();
-
-    if (reportError || !report) {
-      return reply({ error: "Could not save report." }, 500);
-    }
-    reportId = report.id;
-    publicId = report.public_id;
-
-    const { error: leadError } = await db.from("leads").insert({
-      report_id: reportId,
-      email,
-      company,
-      role,
-      spend_band: spendBand,
-      payload_hash: payloadHash,
+  const logDbError = (stage: string, err: { code?: unknown; message?: unknown; hint?: unknown; details?: unknown } | null) => {
+    console.error("save-report error", {
+      stage,
+      code: typeof err?.code === "string" ? err.code : null,
+      message: typeof err?.message === "string" ? err.message.slice(0, 300) : null,
+      hint: typeof err?.hint === "string" ? err.hint.slice(0, 200) : null,
+      details: typeof err?.details === "string" ? err.details.slice(0, 200) : null,
     });
-
-    if (leadError) {
-      // Clean up orphan report so DB remains consistent.
-      await db.from("reports").delete().eq("id", reportId);
-      return reply({ error: "Could not store lead details. Please try again." }, 500);
-    }
-  }
-
-  const shareUrl = `${supabaseUrl}/functions/v1/share?id=${encodeURIComponent(publicId)}`;
-
-  // Email delivery is handled honestly: never pretend it succeeded if missing or failed.
-  if (!resendKey) {
-    return reply({
-      shareUrl,
-      publicId,
-      duplicate,
-      emailSent: false,
-      emailError: "RESEND_API_KEY is not configured on the server.",
-    });
-  }
+  };
 
   try {
-    const emailFrom = Deno.env.get("EMAIL_FROM") ?? "Tokenwise <onboarding@resend.dev>";
-    const mail = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: emailFrom,
-        to: [email],
-        subject: "Your Tokenwise LLM cost report",
-        html: `<p>Your LLM cost report is ready.</p><p><strong>Estimated monthly savings: $${computed.monthlySavings.toFixed(2)}</strong> (from $${computed.totalCurrent.toFixed(2)} to $${computed.totalOptimized.toFixed(2)}/mo)</p><p><a href="${escapeHtml(shareUrl)}">Open your shareable report</a></p><p>Contact details and custom workload labels are kept private. Estimates are indicative — verify provider pricing and model quality before changing production traffic.</p>`,
-      }),
-      signal: AbortSignal.timeout(10_000),
+    // Per-IP daily report-save rate limit.
+    const { data: limitResult, error: limitError } = await db.rpc("reserve_report_save", {
+      p_ip_hash: ipHash,
+      p_daily_limit: 15,
     });
-    if (!mail.ok) {
+    if (limitError) {
+      logDbError("reserve_report_save", limitError);
+      return reply({ error: "Could not verify save rate limit. Please try again." }, 500);
+    }
+    if (!limitResult?.allowed) {
+      return reply({ error: "Daily report save limit reached. Please try again tomorrow." }, 429);
+    }
+
+    const payloadHash = await sha256Hex(JSON.stringify(safeLines));
+
+    // Deduplicate repeated submissions for the same (email, workload set).
+    const { data: existingLead, error: existingLeadError } = await db
+      .from("leads")
+      .select("id, report_id, submission_count, reports(public_id)")
+      .eq("email", email)
+      .eq("payload_hash", payloadHash)
+      .maybeSingle();
+
+    if (existingLeadError) {
+      logDbError("lookup_existing_lead", existingLeadError);
+    }
+
+    let reportId: string;
+    let publicId: string;
+    let duplicate = false;
+
+    const existingReportRel = existingLead?.reports as { public_id?: string } | { public_id?: string }[] | null | undefined;
+    const existingPublicId = Array.isArray(existingReportRel)
+      ? existingReportRel[0]?.public_id
+      : existingReportRel?.public_id;
+
+    if (existingLead?.report_id && existingPublicId) {
+      duplicate = true;
+      reportId = existingLead.report_id;
+      publicId = existingPublicId;
+      const { error: updateLeadError } = await db
+        .from("leads")
+        .update({
+          company: company ?? undefined,
+          role: role ?? undefined,
+          spend_band: spendBand ?? undefined,
+          updated_at: new Date().toISOString(),
+          submission_count: Number(existingLead.submission_count ?? 1) + 1,
+        })
+        .eq("id", existingLead.id);
+      if (updateLeadError) {
+        logDbError("update_duplicate_lead", updateLeadError);
+      }
+    } else {
+      const { data: report, error: reportError } = await db
+        .from("reports")
+        .insert({
+          payload: {
+            lines: safeLines,
+            monthlySavings: computed.monthlySavings,
+            totalCurrent: computed.totalCurrent,
+            totalOptimized: computed.totalOptimized,
+            catalogueVersion: computed.catalogueVersion,
+            deepSeekWindow,
+          },
+          monthly_savings: computed.monthlySavings,
+          payload_hash: payloadHash,
+        })
+        .select("id,public_id")
+        .single();
+
+      if (reportError || !report) {
+        logDbError("insert_report", reportError);
+        return reply({ error: "Could not save report. Please try again." }, 500);
+      }
+      reportId = report.id;
+      publicId = report.public_id;
+
+      const { error: leadError } = await db.from("leads").insert({
+        report_id: reportId,
+        email,
+        company,
+        role,
+        spend_band: spendBand,
+        payload_hash: payloadHash,
+      });
+
+      if (leadError) {
+        logDbError("insert_lead", leadError);
+        // Clean up orphan report so DB remains consistent.
+        await db.from("reports").delete().eq("id", reportId);
+        return reply({ error: "Could not store lead details. Please try again." }, 500);
+      }
+    }
+
+    const shareUrl = `${supabaseUrl}/functions/v1/share?id=${encodeURIComponent(publicId)}`;
+
+    // Email delivery is handled honestly: never pretend it succeeded if missing or failed.
+    if (!resendKey) {
       return reply({
         shareUrl,
         publicId,
         duplicate,
         emailSent: false,
-        emailError: "Email provider rejected the delivery request.",
+        emailError: "RESEND_API_KEY is not configured on the server.",
       });
     }
-  } catch {
-    return reply({
-      shareUrl,
-      publicId,
-      duplicate,
-      emailSent: false,
-      emailError: "Email provider timed out or was unreachable.",
-    });
-  }
 
-  return reply({ shareUrl, publicId, duplicate, emailSent: true });
+    try {
+      const emailFrom = Deno.env.get("EMAIL_FROM") ?? "Tokenwise <onboarding@resend.dev>";
+      const mail = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: emailFrom,
+          to: [email],
+          subject: "Your Tokenwise LLM cost report",
+          html: `<p>Your LLM cost report is ready.</p><p><strong>Estimated monthly savings: $${computed.monthlySavings.toFixed(2)}</strong> (from $${computed.totalCurrent.toFixed(2)} to $${computed.totalOptimized.toFixed(2)}/mo)</p><p><a href="${escapeHtml(shareUrl)}">Open your shareable report</a></p><p>Contact details and custom workload labels are kept private. Estimates are indicative — verify provider pricing and model quality before changing production traffic.</p>`,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!mail.ok) {
+        console.error("save-report email error", { httpStatus: mail.status });
+        return reply({
+          shareUrl,
+          publicId,
+          duplicate,
+          emailSent: false,
+          emailError: "Email provider rejected the delivery request.",
+        });
+      }
+    } catch (mailErr) {
+      console.error("save-report email exception", {
+        name: mailErr instanceof Error ? mailErr.name : "UnknownError",
+      });
+      return reply({
+        shareUrl,
+        publicId,
+        duplicate,
+        emailSent: false,
+        emailError: "Email provider timed out or was unreachable.",
+      });
+    }
+
+    return reply({ shareUrl, publicId, duplicate, emailSent: true });
+  } catch (err) {
+    console.error("save-report error", {
+      stage: "unhandled",
+      name: err instanceof Error ? err.name : "UnknownError",
+      message: err instanceof Error ? err.message.slice(0, 300) : null,
+    });
+    return reply({ error: "Could not save report. Please try again." }, 500);
+  }
 });
