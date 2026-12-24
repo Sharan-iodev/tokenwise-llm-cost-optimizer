@@ -61,6 +61,10 @@ export interface Workload {
   batchShare: number;
 }
 
+export interface ExtractedWorkloadDraft extends Workload {
+  inferredFields: string[];
+}
+
 export interface LineResult {
   line: Workload;
   current: number;

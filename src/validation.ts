@@ -1,8 +1,10 @@
 import { z } from "zod";
-import type { TaskType, Quality, Workload } from "./types";
+import type { ExtractedWorkloadDraft, TaskType, Quality, Workload } from "./types";
 import { allKnownModels, recommendableModels } from "./models";
 import { MAX_REQUESTS, MAX_TOKENS } from "./engine";
 
+export const MAX_WORKLOADS = 20;
+export const MAX_INTAKE_DESCRIPTION_CHARS = 5_000;
 export const VALID_TASKS: TaskType[] = ["chat", "classification", "summarisation", "code", "rag", "agentic"];
 export const VALID_QUALITIES: Quality[] = ["frontier", "good", "cheapest"];
 export const SPEND_BANDS = ["$0–$100", "$100–$1,000", "$1,000–$10,000", "$10,000–$50,000", "$50,000+"] as const;
@@ -10,8 +12,8 @@ export const SPEND_BANDS = ["$0–$100", "$100–$1,000", "$1,000–$10,000", "$
 const recommendableIdSet = new Set(recommendableModels.map((m) => m.id));
 const knownModelIdSet = new Set(allKnownModels.map((m) => m.id));
 
-export const workloadSchema = z.object({
-  label: z.string().min(1).max(100),
+const baseWorkloadFields = z.object({
+  label: z.string().trim().min(1).max(100),
   modelId: z.string(),
   requests: z.number().int().nonnegative().max(MAX_REQUESTS),
   inputTokens: z.number().int().nonnegative().max(MAX_TOKENS),
@@ -20,13 +22,65 @@ export const workloadSchema = z.object({
   quality: z.enum(["frontier", "good", "cheapest"]),
   repeatedPrefix: z.number().min(0).max(1),
   batchShare: z.number().min(0).max(1),
-}).refine((w) => recommendableIdSet.has(w.modelId), {
-  message: "Unknown or non-production model ID",
-  path: ["modelId"],
 });
+
+export const workloadSchema = baseWorkloadFields.refine(
+  (w) => recommendableIdSet.has(w.modelId),
+  { message: "Unknown or non-production model ID", path: ["modelId"] },
+);
+
+export const intakeWorkloadSchema = baseWorkloadFields
+  .extend({
+    inferredFields: z.array(z.string().trim().min(1).max(40)).max(12).optional().default([]),
+  })
+  .refine((w) => recommendableIdSet.has(w.modelId), {
+    message: "Unknown or non-production model ID",
+    path: ["modelId"],
+  });
+
+export const intakeResponseSchema = z.object({
+  workloads: z.array(intakeWorkloadSchema).min(1).max(MAX_WORKLOADS),
+});
+
+export type IntakeResponse = z.infer<typeof intakeResponseSchema>;
 
 export function validateWorkload(data: unknown) {
   return workloadSchema.parse(data);
+}
+
+export function validateIntakeResponse(data: unknown): IntakeResponse {
+  return intakeResponseSchema.parse(data);
+}
+
+export function toExtractedDrafts(data: IntakeResponse): ExtractedWorkloadDraft[] {
+  return data.workloads.map((w, i) => ({
+    id: `draft-${Date.now()}-${i + 1}`,
+    label: w.label,
+    modelId: w.modelId,
+    requests: w.requests,
+    inputTokens: w.inputTokens,
+    outputTokens: w.outputTokens,
+    task: w.task,
+    quality: w.quality,
+    repeatedPrefix: w.repeatedPrefix,
+    batchShare: w.batchShare,
+    inferredFields: w.inferredFields ?? [],
+  }));
+}
+
+export function draftToWorkload(draft: ExtractedWorkloadDraft): Workload {
+  return {
+    id: crypto.randomUUID(),
+    label: draft.label.trim() || "Extracted workload",
+    modelId: draft.modelId,
+    requests: sanitizeNumber(draft.requests, MAX_REQUESTS, true),
+    inputTokens: sanitizeNumber(draft.inputTokens, MAX_TOKENS, true),
+    outputTokens: sanitizeNumber(draft.outputTokens, MAX_TOKENS, true),
+    task: draft.task,
+    quality: draft.quality,
+    repeatedPrefix: sanitizeNumber(draft.repeatedPrefix, 1, false),
+    batchShare: sanitizeNumber(draft.batchShare, 1, false),
+  };
 }
 
 export function sanitizeNumber(value: unknown, max: number, integer = false): number {
@@ -39,7 +93,7 @@ export function sanitizeNumber(value: unknown, max: number, integer = false): nu
 export function sanitizeWorkloads(raw: unknown, idPrefix = "w"): Workload[] | null {
   if (!Array.isArray(raw)) return null;
   const sanitized: Workload[] = [];
-  for (let i = 0; i < Math.min(raw.length, 20); i++) {
+  for (let i = 0; i < Math.min(raw.length, MAX_WORKLOADS); i++) {
     const item = raw[i];
     if (!item || typeof item !== "object") continue;
     const w = item as Record<string, unknown>;

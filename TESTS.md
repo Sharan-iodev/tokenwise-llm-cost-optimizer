@@ -1,6 +1,6 @@
 # Automated tests
 
-Run `npm test` (Vitest). The suite contains **29 tests** across two files.
+Run `npm test` (Vitest). The suite contains **38 tests** across two files.
 
 ## `src/engine.test.ts` — cost engine & catalogue governance (21 tests)
 1. Calculates token cost per million tokens.
@@ -25,15 +25,24 @@ Run `npm test` (Vitest). The suite contains **29 tests** across two files.
 20. Preserves legacy historical model IDs read-only without silent remapping.
 21. Keeps frontend and backend catalogues, legacy archive, and engine math in exact sync.
 
-## `src/validation.test.ts` — manual workload validation & sanitization (8 tests)
+## `src/validation.test.ts` — manual & LLM intake validation, sanitization & budget safety (17 tests)
 22. Accepts a valid production workload schema.
 23. Rejects invalid task types.
 24. Rejects out-of-range cache percentages.
 25. Rejects unknown, deprecated, restricted, preview, and legacy model IDs in new-workload validation.
-26. Clamps numeric inputs to safe bounds.
-27. Preserves legacy saved report model IDs without silent remapping.
-28. Clamps corrupted numeric and enum fields safely.
-29. Returns `null` when no valid workload rows remain.
+26. Accepts valid structured LLM response with `inferredFields` and strips draft-only metadata upon acceptance.
+27. Rejects empty, malformed, or `>20`-row LLM responses.
+28. Rejects LLM output with disallowed models, invalid enums, or out-of-bounds numbers.
+29. Rejects oversized or invalid `inferredFields` arrays.
+30. Matches server-side `isValidIntakeRow` validation rules.
+31. Clamps numeric inputs to safe bounds.
+32. Preserves legacy saved report model IDs without silent remapping.
+33. Clamps corrupted numeric and enum fields safely.
+34. Returns `null` when no valid workload rows remain.
+35. Estimates intake input tokens from the actual fully assembled prompt string (including instructions, schema, allowlisted model IDs, and description).
+36. Computes conservative pre-call budget reservation for maximum-length `5,000`-char input (`768` output allowance, `1.25×` multiplier, strictly above unmultiplied and old hardcoded `950`-char estimates).
+37. Uses UTF-8 byte length conservatively when multi-byte characters exceed UTF-16 code units.
+38. Pairs permitted intake models (`gemini-3.5-flash-lite`) with verified pricing and rejects unlisted `GEMINI_MODEL` overrides (including prototype keys).
 
 ## Manual checks still required after deployment
 - Reload the page and verify local workload state persists in `localStorage`.

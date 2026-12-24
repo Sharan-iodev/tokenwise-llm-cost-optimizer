@@ -35,6 +35,7 @@ import { useTheme } from "./hooks/useTheme";
 import { useAnimatedNumber } from "./hooks/useAnimatedNumber";
 import { AmbientScene3D } from "./components/AmbientScene3D";
 import { WorkloadCard } from "./components/WorkloadCard";
+import { IntakePanel } from "./components/IntakePanel";
 import { SavingsPanel } from "./components/SavingsPanel";
 import { RecommendationsSection } from "./components/RecommendationsSection";
 import { FeatureShowcase } from "./components/FeatureShowcase";
@@ -709,7 +710,30 @@ function App() {
               </button>
             </div>
 
-            <div className="notice-bar" role="status" aria-live="polite" style={{ marginTop: 18 }}>
+            <IntakePanel
+              existingCount={lines.length}
+              tasks={tasks}
+              onReplace={(accepted) => {
+                const bounded = accepted.slice(0, MAX_WORKLOADS);
+                setLines(bounded);
+                persistLines(bounded);
+                setNotice(`Replaced workloads with ${bounded.length} accepted AI-extracted draft${bounded.length === 1 ? "" : "s"}.`);
+              }}
+              onAppend={(accepted) => {
+                setLines((old) => {
+                  const combined = [...old, ...accepted];
+                  if (combined.length > MAX_WORKLOADS) {
+                    setNotice(`Cannot add extracted workloads: exceeds maximum of ${MAX_WORKLOADS}.`);
+                    return old;
+                  }
+                  persistLines(combined);
+                  setNotice(`Added ${accepted.length} accepted AI-extracted workload${accepted.length === 1 ? "" : "s"}.`);
+                  return combined;
+                });
+              }}
+            />
+
+            <div className="notice-bar" role="status" aria-live="polite" style={{ marginTop: 14 }}>
               <CircleHelp size={14} />
               <span>{notice}</span>
             </div>

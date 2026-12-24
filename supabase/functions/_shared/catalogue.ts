@@ -181,6 +181,9 @@ export const LEGACY_MODELS: ServerModel[] = [
   { id: "together-llama", tier: 1, status: "deprecated", recommendable: false, legacy: true, input: 0.88, output: 0.88 },
 ];
 
+export const RECOMMENDABLE_MODEL_IDS = new Set<string>(
+  MODELS.filter((m) => m.recommendable && m.status === "production").map((m) => m.id),
+);
 export const MODEL_IDS = new Set<string>([
   ...MODELS.map((m) => m.id),
   ...LEGACY_MODELS.map((m) => m.id),
@@ -408,6 +411,101 @@ export function isValidWorkloadRow(
     numOk("repeatedPrefix", 1, false) &&
     numOk("batchShare", 1, false)
   );
+}
+
+export function isValidIntakeRow(row: unknown): row is Record<string, unknown> {
+  if (!isValidWorkloadRow(row, RECOMMENDABLE_MODEL_IDS)) return false;
+  const inferred = row.inferredFields;
+  if (inferred === undefined) return true;
+  return (
+    Array.isArray(inferred) &&
+    inferred.length <= 12 &&
+    inferred.every((f) => typeof f === "string" && f.trim().length > 0 && f.length <= 40)
+  );
+}
+
+// Explicit server-side allowlist pairing permitted AI-intake models with verified paid-tier rates.
+// GEMINI_MODEL cannot be changed independently of its pricing; add new entries only after verifying
+// official provider pricing (checked 2026-12-24 on https://ai.google.dev/gemini-api/docs/pricing).
+export interface IntakeModelConfig {
+  readonly modelId: string;
+  readonly inputUsdPerM: number;
+  readonly outputUsdPerM: number;
+}
+
+export const INTAKE_MAX_DESCRIPTION_CHARS = 5_000;
+export const INTAKE_MAX_OUTPUT_TOKENS = 768;
+export const INTAKE_SAFETY_MULTIPLIER = 1.25;
+export const DEFAULT_INTAKE_MODEL = "gemini-3.5-flash-lite";
+
+export const INTAKE_MODEL_PRICING: Readonly<Record<string, IntakeModelConfig>> = Object.freeze({
+  "gemini-3.5-flash-lite": Object.freeze({
+    modelId: "gemini-3.5-flash-lite",
+    inputUsdPerM: 0.30,
+    outputUsdPerM: 2.50,
+  }),
+});
+
+export function resolveIntakeModel(requested?: string | null): IntakeModelConfig | null {
+  const key = requested?.trim() || DEFAULT_INTAKE_MODEL;
+  if (!Object.prototype.hasOwnProperty.call(INTAKE_MODEL_PRICING, key)) {
+    return null;
+  }
+  return INTAKE_MODEL_PRICING[key];
+}
+
+export function buildIntakePrompt(description: string): string {
+  const allowedModelList = [...RECOMMENDABLE_MODEL_IDS].join(", ");
+  return `Convert the user's plain-English description into one or more structured LLM workload rows for a cost calculator.
+Rules:
+- Return JSON ONLY matching the schema below. No markdown fences or commentary.
+- Do NOT calculate prices, savings, or recommendations.
+- Use ONLY exact modelId values from this production allowlist: ${allowedModelList}. If the user names an unlisted or older model, pick the closest allowlisted model and include "modelId" in inferredFields.
+- Never invent exact metrics silently: whenever you estimate or default a field not explicitly stated by the user, include that exact field name in inferredFields.
+- Allowed task values: chat, classification, summarisation, code, rag, agentic.
+- Allowed quality values: frontier, good, cheapest.
+- Defaults when unspecified: task="chat", quality="good", repeatedPrefix=0, batchShare=0.
+- Keep all numbers non-negative integers for requests/inputTokens/outputTokens and 0..1 decimals for repeatedPrefix/batchShare.
+- Maximum ${MAX_WORKLOADS} workload rows.
+
+Schema:
+{"workloads":[{"label":"string","modelId":"allowlist id","requests":10000,"inputTokens":1000,"outputTokens":300,"task":"chat","quality":"good","repeatedPrefix":0,"batchShare":0,"inferredFields":["requests","inputTokens","outputTokens"]}]}
+
+User description:
+${description}`;
+}
+
+export interface IntakeBudgetEstimate {
+  promptChars: number;
+  promptBytes: number;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
+  estimatedUsd: number;
+}
+
+// Estimates pre-call reservation cost from the FULL assembled prompt (system instructions, rules,
+// schema, allowlisted model IDs, and user description), a 768-token output allowance, and a 1.25x
+// safety multiplier. NOTE: character/byte-based token estimation is approximate and CANNOT
+// guarantee an absolute provider billing cap (tokenizer density, hidden/thinking tokens, provider
+// prompt framing, or future price changes may differ). Always pair with a provider-side budget.
+export function estimateIntakeBudgetUsd(
+  fullPrompt: string,
+  model: IntakeModelConfig,
+): IntakeBudgetEstimate {
+  const promptChars = fullPrompt.length;
+  const promptBytes = new TextEncoder().encode(fullPrompt).length;
+  const estimatedInputTokens = Math.ceil(Math.max(promptChars, promptBytes) / 3);
+  const estimatedOutputTokens = INTAKE_MAX_OUTPUT_TOKENS;
+  const baseUsd =
+    ((estimatedInputTokens * model.inputUsdPerM) + (estimatedOutputTokens * model.outputUsdPerM)) /
+    1_000_000;
+  return {
+    promptChars,
+    promptBytes,
+    estimatedInputTokens,
+    estimatedOutputTokens,
+    estimatedUsd: baseUsd * INTAKE_SAFETY_MULTIPLIER,
+  };
 }
 
 export function buildCorsHeaders(
