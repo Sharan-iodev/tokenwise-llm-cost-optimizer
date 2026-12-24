@@ -124,6 +124,42 @@ Deno.serve(async (req) => {
     });
 
     if (!response.ok) {
+      let errorCode: number | string | null = null;
+      let errorStatus: string | null = null;
+      let errorMessage: string | null = null;
+
+      try {
+        const errorText = await response.text();
+        if (errorText) {
+          const parsedError = JSON.parse(errorText) as {
+            error?: { code?: unknown; status?: unknown; message?: unknown };
+          };
+          const errObj = parsedError?.error;
+          if (typeof errObj?.code === "number" || typeof errObj?.code === "string") {
+            errorCode = typeof errObj.code === "string" ? errObj.code.slice(0, 64) : errObj.code;
+          }
+          if (typeof errObj?.status === "string") {
+            errorStatus = errObj.status.slice(0, 64);
+          }
+          if (typeof errObj?.message === "string") {
+            errorMessage = errObj.message
+              .replaceAll(geminiKey, "[REDACTED]")
+              .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[REDACTED]")
+              .slice(0, 300);
+          }
+        }
+      } catch {
+        // Ignore unparseable or unreadable error bodies; still log HTTP status below.
+      }
+
+      console.error("Gemini API error", {
+        httpStatus: response.status,
+        model: modelConfig.modelId,
+        errorCode,
+        errorStatus,
+        errorMessage,
+      });
+
       return json(
         { error: `AI provider returned an error (HTTP ${response.status}). Your manual form remains fully usable.` },
         502,
