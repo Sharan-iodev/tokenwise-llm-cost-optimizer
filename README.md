@@ -3,9 +3,14 @@
 Tokenwise is a free workload-cost estimator for engineers and founders who want to understand LLM API spend. It compares a current workload with deterministic model and pricing levers, without requiring an account.
 
 ## Current status
-- Local checks pass: `eslint`, `tsc -b`, 29 Vitest unit tests, and `vite build`.
-- Backend code and SQL migrations are ready to deploy, **but not yet connected to a live Supabase project or deployed to Vercel**.
-- The plain-English AI workload intake feature and Gemini dependency have been removed; Tokenwise is now 100% deterministic with zero runtime LLM API calls.
+- **Live frontend (Vercel):** https://tokenwise-llm-cost-optimizer-alpha.vercel.app/
+- **Live backend (Supabase):** project `kzjvzjmzmksdemesylrp` — migrations `001_initial.sql`, `002_backend_hardening.sql`, and `003_fix_reports_public_id_default.sql` are applied and aligned (`upToDate: true`).
+- **Deployed Edge Functions (5):** `intake` (`verify_jwt = true`), `save-report` (`verify_jwt = true`), `public-report` (`verify_jwt = true`), `share` (`verify_jwt = false`), and `og-image` (`verify_jwt = false`).
+- **Plain-English AI workload intake:** restored via `supabase/functions/intake/index.ts` using Gemini (`gemini-3.5-flash-lite`, locked to verified rates `$0.30/$2.50` per 1M tokens in `INTAKE_MODEL_PRICING`), full assembled-prompt budget estimation, `8 req/day/IP` + `$4.50/day` global estimated pre-call reservation (`reserve_intake_budget`), double validation (server + Zod client), staging review of `inferredFields`, and manual fallback. *Note: `OPTIONS 200`, no-JWT `401`, empty-POST `400`, and `intake_budget` tracking are verified live; verify one HTTP `200` Gemini extraction with your active key/quota.*
+- **Report saving & public sharing:** verified live (`save-report` `200`, duplicate deduplication `duplicate: true`, `public-report` `200` with custom labels stripped and zero contact leaks, `share` `200` with OG/Twitter meta tags, `og-image` `200` SVG, and `anon` REST queries blocked with `401`).
+- **Email delivery (not yet active in production):** Resend integration is implemented in `save-report/index.ts` with honest fallback, but `RESEND_API_KEY` and `EMAIL_FROM` are **not configured** in Supabase secrets yet. Live saves return `emailSent: false` honestly while returning a working shareable link.
+- **Automated checks:** ESLint, `tsc -b`, **38 Vitest tests** (`21` in `src/engine.test.ts`, `17` in `src/validation.test.ts`), and `vite build` pass.
+- **Pending human deliverables:** real customer interviews (`CUSTOMER_CONVERSATIONS.md`), personal hours/reflections (`BUILD_LOG.md`, `RETRO.md`), 3+ genuine screenshots (`docs/screenshots/`), demo video URL, and Lighthouse Mobile measurement.
 - See `PRICING_SOURCES.md` and `MODEL_TIERS.md` for catalogue verification statuses, exclusions, and remaining unresolved modifiers.
 
 ## Quick start (local calculator)
@@ -39,11 +44,13 @@ Configure via `supabase secrets set` or **Supabase Dashboard → Project Setting
 
 | Secret | Required? | Description |
 |---|---|---|
-| `RESEND_API_KEY` | For email delivery | Resend API key. If omitted, reports still save and return a share link, honestly reporting that no email was sent. |
-| `EMAIL_FROM` | For email delivery | Verified sender address in Resend (e.g. `Tokenwise <reports@yourdomain.com>`). |
-| `APP_URL` | Yes | Deployed Vercel frontend URL with no trailing slash (e.g. `https://your-app.vercel.app`). |
-| `ALLOWED_ORIGIN` | Yes | Exact allowed CORS origin matching your Vercel URL (comma-separated if you also allow `http://localhost:5173`). |
-| `RATE_LIMIT_SALT` | Recommended | Long random string used to salt IP hashes before storing rate-limit records. |
+| `GEMINI_API_KEY` | For AI intake | Google AI Studio API key used exclusively by `supabase/functions/intake/index.ts`. |
+| `GEMINI_MODEL` | Optional | Must match an entry in `INTAKE_MODEL_PRICING` (`gemini-3.5-flash-lite`); unlisted values return HTTP `503`. |
+| `RESEND_API_KEY` | For email delivery *(not yet set)* | Resend API key. While omitted, reports still save and return a share link, honestly reporting that no email was sent. |
+| `EMAIL_FROM` | For email delivery *(not yet set)* | Verified sender address in Resend (e.g. `Tokenwise <reports@yourdomain.com>`). |
+| `APP_URL` | Yes | Deployed Vercel frontend URL with no trailing slash (`https://tokenwise-llm-cost-optimizer-alpha.vercel.app`). |
+| `ALLOWED_ORIGIN` | Yes | Exact allowed CORS origin matching the deployed Vercel URL (`https://tokenwise-llm-cost-optimizer-alpha.vercel.app`). |
+| `RATE_LIMIT_SALT` | Recommended *(currently unset; falls back to `service_role` key)* | Long random string used to salt IP hashes before storing rate-limit records. |
 
 *(Supabase automatically supplies `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` inside Edge Functions.)*
 
@@ -63,7 +70,7 @@ Configure via `supabase secrets set` or **Supabase Dashboard → Project Setting
    - **anon public** JWT key (for `VITE_SUPABASE_ANON_KEY` — do **not** copy `service_role`).
 
 ### Step 2: Apply database migrations
-Install the Supabase CLI, log in, link your project, and push both SQL migrations in order (`001_initial.sql`, then `002_backend_hardening.sql`):
+Install the Supabase CLI, log in, link your project, and push all three SQL migrations in order (`001_initial.sql`, `002_backend_hardening.sql`, `003_fix_reports_public_id_default.sql`):
 
 ```bash
 # Install Supabase CLI (run once; or use `npx supabase ...` instead of global install)
@@ -78,22 +85,23 @@ supabase login
 # Link to your new Supabase project
 supabase link --project-ref YOUR_PROJECT_REF
 
-# Apply 001_initial.sql and 002_backend_hardening.sql in order
+# Apply 001, 002, and 003 in order
 supabase db push
 ```
 
-*(Alternative: paste the contents of `supabase/migrations/001_initial.sql`, run it in the Supabase **SQL Editor**, then paste and run `supabase/migrations/002_backend_hardening.sql`.)*
+*(Migration `003_fix_reports_public_id_default.sql` ensures `public.reports.public_id` uses `extensions.gen_random_bytes(9)` and grants least-privilege DML permissions to `service_role` on `public.reports` and `public.leads` while keeping RLS enabled and `anon`/`authenticated` blocked.)*
 
 Verify in **Table Editor** that these tables exist with **RLS enabled**:
 - `reports`
 - `leads`
 - `report_save_limits`
-- `intake_budget` *(legacy table retained in migration history; no longer called by any Edge Function)*
+- `intake_budget`
 
 ### Step 3: Deploy Supabase Edge Functions
-JWT rules are already pinned in `supabase/config.toml` (`save-report` and `public-report` verify JWT; `share` and `og-image` allow public browser/crawler access without an `Authorization` header):
+JWT rules are already pinned in `supabase/config.toml` (`intake`, `save-report`, and `public-report` verify JWT; `share` and `og-image` allow public browser/crawler access without an `Authorization` header):
 
 ```bash
+supabase functions deploy intake
 supabase functions deploy save-report
 supabase functions deploy public-report
 supabase functions deploy share --no-verify-jwt
@@ -172,14 +180,16 @@ Open your deployed Vercel URL and verify each flow:
 - **Row Level Security (RLS):** enabled on `reports`, `leads`, `report_save_limits`, and `intake_budget`. Direct anonymous client access is denied; only Edge Functions using the server-side `service_role` key read/write tables.
 - **Public report privacy:** `public-report` returns an explicit allowlist of public fields (`lines`, `totalCurrent`, `totalOptimized`, `monthlySavings`, `catalogueVersion`, `deepSeekWindow`, `createdAt`) and enforces `expires_at`. Custom workload labels are replaced with `Workload 1`, `Workload 2`, etc.
 - **Server-side cost integrity:** `save-report` validates every workload row against the server catalogue and recomputes `totalCurrent`, `totalOptimized`, and `monthlySavings` server-side so clients cannot forge savings numbers.
-- **Rate limit:** `save-report` enforces **15 saves/day per salted IP hash** via `reserve_report_save()` (active once migrations and Edge Functions are deployed).
+- **Rate limits & AI budget cap:**
+  - `save-report` enforces **15 saves/day per salted IP hash** via `reserve_report_save()`.
+  - `intake` enforces **8 requests/day per salted IP hash** and a **`$4.50/day` global estimated-cost reservation** via `reserve_intake_budget()` (calculated from the full assembled prompt string, `768` output allowance, `1.25×` multiplier, and locked `gemini-3.5-flash-lite` pricing). This is an application-level estimate, not an absolute provider billing guarantee — pair with Google Cloud billing alerts.
 - **Vercel security headers:** `vercel.json` sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy`.
 
 ## Architecture decisions
 1. **React + TypeScript + Vite:** typed workload models and fast static deployment on Vercel.
 2. **Deterministic cost engine:** reproducible, tested arithmetic (`src/engine.ts`) mirrored in `supabase/functions/_shared/catalogue.ts` (parity verified by Vitest).
 3. **Browser `localStorage` drafts:** no login required; drafts stay device-local until saved.
-4. **No runtime LLM calls:** all calculations, recommendations, and validations are deterministic and explainable.
+4. **Scoped runtime LLM call:** only `supabase/functions/intake/index.ts` calls Gemini (`gemini-3.5-flash-lite`) to extract draft workload rows; all cost math, recommendations, and validations run deterministically in TypeScript.
 5. **Sequential savings waterfall:** each lever applies only to remaining spend to avoid double-counting.
 
 ## Screenshots and demo *(pending)*
